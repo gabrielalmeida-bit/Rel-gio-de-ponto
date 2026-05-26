@@ -1,0 +1,207 @@
+1. Stack Tecnológica e ArquiteturaPara garantir facilidade de execução no Replit, alta escalabilidade e uma interface moderna, recomendo a seguinte stack (Monorepo):Framework Fullstack: Next.js (React) com App Router, permitindo unificar o Frontend e o Backend  no mesmo projeto.  Linguagem: TypeScript para tipagem estática e redução de bugs.Banco de Dados: PostgreSQL.  ORM: Prisma ORM, ideal para gerenciar os relacionamentos complexos descritos na sua modelagem.  Estilização: Tailwind CSS (para design responsivo e modo escuro).Autenticação: JSON Web Tokens (JWT) e bcrypt para criptografia de senhas.2. Estrutura de Arquivos do ProjetoEsta estrutura garante código limpo e separação clara de responsabilidades:Plaintext/projeto-relogio-ponto
+├── prisma/
+│   └── schema.prisma        # Modelagem do banco de dados
+├── src/
+│   ├── app/                 # Frontend (Páginas e Rotas UI)
+│   │   ├── (auth)/          # Telas de login e cadastro
+│   │   ├── dashboard/       # Painel do administrador
+│   │   ├── ponto/           # Interface para bater ponto via token
+│   │   └── api/             # Backend (Rotas da API REST)
+│   ├── components/          # Componentes reutilizáveis (Botões, Modais)
+│   └── lib/                 # Utilitários (Prisma client, validações JWT)
+├── .env                     # Variáveis de ambiente secretas
+├── .replit                  # Configuração de execução do Replit
+├── replit.nix               # Dependências do ambiente Replit
+├── tailwind.config.ts       # Configurações de design
+└── package.json             # Dependências Node.js
+3. Modelagem do Banco de Dados (Prisma ORM)Com base nas entidades que você definiu para garantir a integridade e escalabilidade, aqui está o schema.prisma pronto para gerar suas tabelas relacionais.  Snippet de códigogenerator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Empresa {
+  id_empresa    Int             @id @default(autoincrement())
+  nome          String
+  cnpj          String          @unique
+  endereco      String
+  departamentos Departamento[]
+  admins        Administrador[]
+}
+
+model Administrador {
+  id_admin   Int        @id @default(autoincrement())
+  nome       String
+  email      String     @unique
+  senha      String
+  id_empresa Int
+  empresa    Empresa    @relation(fields: [id_empresa], references: [id_empresa])
+  relatorios Relatorio[]
+}
+
+model Departamento {
+  id_departamento Int           @id @default(autoincrement())
+  nome            String
+  id_empresa      Int
+  empresa         Empresa       @relation(fields: [id_empresa], references: [id_empresa])
+  funcionarios    Funcionario[]
+}
+
+model Token {
+  id_token       Int          @id @default(autoincrement())
+  codigo_token   String       @unique
+  status         String
+  data_ativacao  DateTime     @default(now())
+  funcionario    Funcionario?
+}
+
+model Funcionario {
+  id_funcionario  Int              @id @default(autoincrement())
+  nome            String
+  cpf             String           @unique
+  email           String           @unique
+  cargo           String
+  id_departamento Int
+  id_token        Int              @unique
+  departamento    Departamento     @relation(fields: [id_departamento], references: [id_departamento])
+  token           Token            @relation(fields: [id_token], references: [id_token])
+  registros       RegistroPonto[]
+}
+
+model RegistroPonto {
+  id_registro    Int         @id @default(autoincrement())
+  id_funcionario Int
+  data           DateTime    @default(now())
+  hora_entrada   DateTime
+  hora_saida     DateTime?
+  tipo_registro  String
+  funcionario    Funcionario @relation(fields: [id_funcionario], references: [id_funcionario])
+}
+
+model Relatorio {
+  id_relatorio  Int           @id @default(autoincrement())
+  data_geracao  DateTime      @default(now())
+  tipo          String
+  id_admin      Int
+  administrador Administrador @relation(fields: [id_admin], references: [id_admin])
+}
+4. Backend: API de Registro de PontoEste é o endpoint responsável por registrar a entrada e saída utilizando o token individual exclusivo do funcionário.  Arquivo: src/app/api/ponto/route.tsTypeScriptimport { NextResponse } from 'next/server';
+import { PrismaClient } from '@prisma/client';
+
+const prisma = new PrismaClient();
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json();
+    const { codigo_token, tipo_registro } = body;
+
+    // Verifica se o token existe e está ativo
+    const tokenRecord = await prisma.token.findUnique({
+      where: { codigo_token: codigo_token },
+      include: { funcionario: true }
+    });
+
+    if (!tokenRecord || tokenRecord.status !== 'ATIVO' || !tokenRecord.funcionario) {
+      return NextResponse.json({ error: 'Token inválido ou inativo' }, { status: 401 });
+    }
+
+    const agora = new Date();
+
+    // Cria o registro no sistema digital [cite: 22]
+    const registro = await prisma.registroPonto.create({
+      data: {
+        id_funcionario: tokenRecord.funcionario.id_funcionario,
+        data: agora,
+        hora_entrada: tipo_registro === 'ENTRADA' ? agora : null,
+        hora_saida: tipo_registro === 'SAIDA' ? agora : null,
+        tipo_registro: tipo_registro,
+      }
+    });
+
+    return NextResponse.json({ success: true, registro }, { status: 201 });
+
+  } catch (error) {
+    return NextResponse.json({ error: 'Erro ao processar o ponto' }, { status: 500 });
+  }
+}
+5. Frontend: Interface de RegistroEsta será a interface moderna e responsiva onde o funcionário inserirá seu token.Arquivo: src/app/ponto/page.tsxTypeScript'use client';
+import { useState } from 'react';
+
+export default function BaterPonto() {
+  const [token, setToken] = useState('');
+  const [mensagem, setMensagem] = useState('');
+
+  const registrarPonto = async (tipo: 'ENTRADA' | 'SAIDA') => {
+    const res = await fetch('/api/ponto', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ codigo_token: token, tipo_registro: tipo })
+    });
+    
+    const data = await res.json();
+    if (res.ok) {
+      setMensagem(`Ponto de ${tipo} registrado com sucesso!`);
+      setToken('');
+    } else {
+      setMensagem(data.error || 'Erro ao registrar.');
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 dark:bg-gray-900 transition-colors">
+      <div className="bg-white dark:bg-gray-800 p-8 rounded-xl shadow-lg w-full max-w-md">
+        <h1 className="text-2xl font-bold text-center text-gray-800 dark:text-white mb-6">Nexora Ponto Digital</h1>
+        
+        <input 
+          type="text" 
+          placeholder="Insira seu Token Seguro" 
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+          className="w-full p-3 mb-6 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        
+        <div className="flex gap-4">
+          <button 
+            onClick={() => registrarPonto('ENTRADA')}
+            className="w-1/2 bg-green-600 hover:bg-green-700 text-white font-bold py-3 rounded-lg transition-colors">
+            Entrada
+          </button>
+          <button 
+            onClick={() => registrarPonto('SAIDA')}
+            className="w-1/2 bg-red-600 hover:bg-red-700 text-white font-bold py-3 rounded-lg transition-colors">
+            Saída
+          </button>
+        </div>
+
+        {mensagem && (
+          <p className="mt-6 text-center font-medium text-gray-700 dark:text-gray-300">{mensagem}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+6. Configuração do ReplitPara que o projeto rode perfeitamente no Replit com "um clique", crie estes dois arquivos na raiz do projeto.Arquivo: replit.nixEste arquivo garante que o ambiente tenha as ferramentas de sistema necessárias.Nix{ pkgs }: {
+  deps = [
+    pkgs.nodejs-20_x
+    pkgs.nodePackages.typescript-language-server
+    pkgs.openssl
+  ];
+}
+Arquivo: .replitEste arquivo define os comandos de inicialização automatizados.Ini, TOMLrun = "npm run dev"
+entrypoint = "src/app/page.tsx"
+
+[env]
+# Variáveis de ambiente locais do Replit
+PORT = "3000"
+
+[packager]
+# Gerenciador de pacotes padrão
+language = "nodejs"
+
+[packager.features]
+packageSearch = true
+guessImports = true
+7. Segurança e Funcionalidades do DashboardAutenticação: Gestores poderão monitorar a presença dos funcionários através de uma interface administrativa protegida. Implemente o pacote next-auth ou jose (Edge-compatible JWT) para proteger as rotas do /dashboard.  Senhas: Utilize a biblioteca bcrypt antes de salvar administradores no banco.Rate Limiting: Como a API receberá muitos requests nos horários de pico, adicione uma camada de middleware no Next.js (src/middleware.ts) para limitar tentativas de chamadas por IP.8. Guia de DeployPara levar esse sistema da Nexora Systems para produção:Banco de Dados Online: O Replit possui integração nativa com PostgreSQL (Replit DB), mas para produção profissional, recomendo criar um banco no Supabase ou Neon.tech. Pegue a URL de conexão e adicione na ferramenta "Secrets" do Replit como DATABASE_URL.Publicação: Utilize o botão "Deploy" no canto superior direito do Replit. Escolha a opção "Autoscale" (para lidar com picos de acessos na hora de entrada/saída) ou "Reserved VM".Domínio Personalizado: Na aba de Deploy do Replit, há uma seção "Domains" onde você pode inserir o domínio da empresa (ex: ponto.empresa.com.br) e configurar os apontamentos CNAME no seu provedor de domínio (Registro.br, Cloudflare, etc.).
